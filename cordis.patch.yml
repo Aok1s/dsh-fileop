@@ -1,0 +1,4 @@
+# dsh-file-context-menu：只加载一个客户端半边，宿主半边只提供安装自检路由。
+- insert:
+    - id: dsh-file-context-menu
+      name: 'dsh-file-context-menu'
