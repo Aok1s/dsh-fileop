@@ -6,9 +6,12 @@
  * 文件元素（交付卡片、内联文件提及、纯文本路径）时，接管右键并弹出
  * 一个小菜单，提供「打开」与「打开文件位置」两项。
  *
- * 真正执行动作的是宿主内置能力 ctx.remote.session.openWorkspacePath：
- *   - 默认参数 = 用系统关联程序打开；
+ * 真正执行动作的是宿主内置的 desktopFiles Remote（ctx.remote.desktopFiles.open）。
+ * 注意：DSH 0.2.3-alpha.3 起原生文件操作移出 session 命名空间，旧的
+ * ctx.remote.session.openWorkspacePath 已经不存在，调它只会抛 TypeError。
+ *   - 只传 path = 用系统默认关联程序打开；
  *   - action: 'reveal' = 在资源管理器里定位并选中该文件。
+ * 返回 RemoteResult：{ ok: true, value: { opened: true } } 或 { ok: false, error }。
  * 客户端只负责把相对路径按当前会话 cwd 补成绝对路径。
  *
  * 约定：这里不能用 JSX，也不能 import Harness 的客户端包；factory 只拿得到
@@ -32,6 +35,11 @@ window.__ModuleLoader__.load({
       revealing: '正在定位…',
       openFailed: '打开失败：文件可能已被移动，或系统没有关联的应用',
       revealFailed: '定位失败：文件可能已被移动',
+      openUnavailable: '打开失败：文件不存在，或不在主机可访问的路径里',
+      revealUnavailable: '定位失败：文件不存在，或不在主机可访问的路径里',
+      openSystemFailed: '打开失败：系统没能启动关联的应用',
+      revealSystemFailed: '定位失败：系统没能打开文件管理器',
+      cancelled: '操作已取消',
       tip: '对话里的文件可以右键：打开 / 打开文件位置',
     };
     const en = {
@@ -41,6 +49,11 @@ window.__ModuleLoader__.load({
       revealing: 'Locating…',
       openFailed: 'Could not open: the file may have moved or has no associated app',
       revealFailed: 'Could not reveal: the file may have moved',
+      openUnavailable: 'Could not open: the file does not exist or is outside the paths the host can access',
+      revealUnavailable: 'Could not reveal: the file does not exist or is outside the paths the host can access',
+      openSystemFailed: 'Could not open: the system failed to start the associated app',
+      revealSystemFailed: 'Could not reveal: the system failed to open the file manager',
+      cancelled: 'Cancelled',
       tip: 'Right-click a file in the conversation to open it or show it in its folder',
     };
 
@@ -343,19 +356,26 @@ window.__ModuleLoader__.load({
 
         const absolute = resolvePath(path);
         let ok = false;
+        let failure;
         try {
+          const namespace = ctx.remote ? ctx.remote.desktopFiles : undefined;
+          if (!namespace || typeof namespace.open !== 'function') {
+            throw new Error('desktopFiles remote is unavailable');
+          }
           const request = action === 'reveal' ? { path: absolute, action: 'reveal' } : { path: absolute };
-          const result = await ctx.remote.session.openWorkspacePath(request);
-          ok = result === undefined || result === null ? true : result.ok !== false;
+          const result = await namespace.open(request);
+          ok = result !== null && result !== undefined && result.ok === true;
+          if (!ok) failure = result && result.error;
         } catch (error) {
           ok = false;
-          console.warn('[file-menu] openWorkspacePath failed:', error);
+          failure = error;
         }
 
         if (ok) {
           closeMenu();
           return;
         }
+        console.warn('[file-menu] desktopFiles.open failed:', action, absolute, failure);
 
         busy = false;
         if (menu === null) return;
@@ -363,7 +383,16 @@ window.__ModuleLoader__.load({
         const restored = menu.querySelectorAll('button');
         for (let i = 0; i < restored.length; i += 1) restored[i].disabled = false;
         if (label !== null) label.textContent = original;
-        showToast(text(action === 'reveal' ? 'revealFailed' : 'openFailed'), 'error');
+        showToast(failureMessage(action, failure), 'error');
+      }
+
+      /** 把宿主 RemoteResult 的失败分支翻成人话；未知错误保留原来的兜底文案。 */
+      function failureMessage(action, failure) {
+        const code = failure && typeof failure.code === 'string' ? failure.code : '';
+        if (code === 'gateway/cancelled') return text('cancelled');
+        if (code === 'gateway/bad-request') return text(action === 'reveal' ? 'revealUnavailable' : 'openUnavailable');
+        if (code === 'gateway/internal') return text(action === 'reveal' ? 'revealSystemFailed' : 'openSystemFailed');
+        return text(action === 'reveal' ? 'revealFailed' : 'openFailed');
       }
 
       function onContextMenu(event) {
@@ -445,7 +474,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['sessions', 'remote', 'remote.session', 'locale'],
+      inject: ['sessions', 'remote', 'remote.desktopFiles', 'locale'],
       apply: apply,
     };
   },

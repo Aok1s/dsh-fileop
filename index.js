@@ -1,8 +1,8 @@
 /**
  * dsh-file-context-menu — host half.
  *
- * 真正的「打开 / 定位」动作由宿主内置的 Session Remote 完成
- * （ctx.remote.session.openWorkspacePath），这里不需要重复实现。
+ * 真正的「打开 / 定位」动作由宿主内置的 desktopFiles Remote 完成
+ * （客户端调用 ctx.remote.desktopFiles.open），这里不需要重复实现。
  *
  * 宿主半边只留一个自检路由：页面里的客户端半边加载成功时会 POST 一次
  * /dsh-file-context-menu/hello，把时间戳写到系统临时目录。重启 DSH 后
